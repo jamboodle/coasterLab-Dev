@@ -14,7 +14,15 @@ async function downloadProject(selected,format='project'){
  if(!selected.length||busy)return;
  if(!batchTemplate)await batchProfilePromise;if(!batchTemplate){$('notice').textContent='Choose a Bambu printer profile first.';return;}
  const template={config:JSON.parse(JSON.stringify(batchTemplate.config))};
- return window.creditTrialDownload(()=>packInWorker('upload',{items:selected.map(projectGeometry),template,format}));
+ busy=true;
+ render();
+ $('notice').textContent='Preparing your download…';
+ try{
+  const payload=await packInWorker('upload',{items:selected.map(projectGeometry),template,format});
+  await window.downloadLocalProject(payload);
+  $('notice').textContent='Download ready.';
+ }catch(error){$('notice').textContent=error.message;}
+ finally{busy=false;render();}
 }
 async function downloadBatchProject(){return downloadProject(items.filter(item=>item.stl&&!item.traceStale));}
 $('batchTemplate').onchange=async e=>{const file=e.target.files[0];if(!file)return;const token=++batchTemplateRead;batchTemplate=null;updateBatchControls();try{if(file.size>64*1024*1024)throw Error('Use an unsliced Bambu project template smaller than 64 MB.');const bytes=new Uint8Array(await file.arrayBuffer());if(token!==batchTemplateRead)return;batchTemplate=parseBambuTemplate(bytes,file.name);$('batchProfile').textContent=batchTemplate.printer+' · '+batchTemplate.nozzles.join(' / ')+' mm nozzle · '+batchTemplate.width+' × '+batchTemplate.depth+' mm plate';}catch(e){if(token===batchTemplateRead)$('batchProfile').textContent=e.message;}refreshColorProjects();updateBatchControls();};

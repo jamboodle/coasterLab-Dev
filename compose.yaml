@@ -1,0 +1,8 @@
+services:
+  coasterprint:
+    build: .
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      APP_ORIGIN: ${APP_ORIGIN:-http://localhost:8080}
+    restart: unless-stopped

@@ -1,5 +1,5 @@
 {
-  "name": "coasterprint-dev",
+  "name": "coasterprint-homelab",
   "private": true,
   "version": "0.1.0",
   "engines": {
@@ -8,8 +8,7 @@
   "scripts": {
     "start": "node server/index.mjs",
     "test": "node --test tests/*.test.mjs",
-    "test:browser": "node scripts/verify-browser.mjs",
-    "dev": "node scripts/dev.mjs",
+    "test:browser": "node scripts/verify-homelab.mjs",
     "build": "node scripts/build-maker.mjs",
     "build:check": "node scripts/build-maker.mjs --check"
   }
