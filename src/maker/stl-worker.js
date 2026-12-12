@@ -76,9 +76,9 @@ onmessage=async({data:{paths,rimSealPx,edgeRemovedD,perimeterD,perimeterMaskD,pe
  addFace(backgroundFill,remaining);
  if(borderWidth>0)addFace(borderFill,keep(baseShape.subtract(inner)));
 
- const preview={width:widthMM,height,parts:[...face].map(([fill,shape])=>({fill,d:shape.toPolygons().map(poly=>
-  'M'+poly.map(([x,y])=>x.toFixed(4)+','+(height-y).toFixed(4)).join('L')+'Z').join('')}))};
- if(previewOnly){postMessage({preview});return;}
+ const makePreview=partition=>({width:widthMM,height,parts:[...partition].map(([fill,shape])=>({fill,d:shape.toPolygons().map(poly=>
+  'M'+poly.map(([x,y])=>x.toFixed(4)+','+(height-y).toFixed(4)).join('L')+'Z').join('')}))});
+ if(previewOnly){postMessage({preview:makePreview(face)});return;}
  function solidAt(shape,z,thickness){
   return keep(keep(shape.extrude(thickness)).translate([0,0,z]));
  }
@@ -94,12 +94,75 @@ onmessage=async({data:{paths,rimSealPx,edgeRemovedD,perimeterD,perimeterMaskD,pe
   throw Error(label+': '+error.message);
  }
  postMessage({progress:'Building solid base…'});
- const base=exportLayer(baseShape,0,baseMM,'Solid base'),layers=[];
- for(const [fill,shape] of face){
-  const index=layers.length+1;
-  postMessage({progress:'Building face color '+index+' of '+face.size+'…'});
-  layers.push({fill,index,...exportLayer(shape,baseMM,topMM,'Face color '+index+' '+fill)});
+ const base=exportLayer(baseShape,0,baseMM,'Solid base');
+ const meshes=new Map();
+ function buildFace(partition){
+  const parts=[];
+  for(const [fill,shape] of partition){
+   if(shape.isEmpty())continue;
+   const index=parts.length+1;
+   postMessage({progress:'Building face color '+index+' of '+partition.size+'…'});
+   let mesh=meshes.get(shape);
+   if(!mesh){
+    try{mesh=exportLayer(shape,baseMM,topMM,'Face color '+index+' '+fill);}
+    catch(error){return {fill,error};}
+    meshes.set(shape,mesh);
+   }
+   parts.push({fill,index,...mesh});
+  }
+  return {parts};
  }
+ // Point contacts can become shared vertical edges after STL coordinates are
+ // welded. Repair the planar partition, giving any changed area to an existing
+ // neighboring color so the full face is still covered.
+ function repairFace(target,radius,close){
+  const shape=face.get(target);
+  const delta=close?radius:-radius;
+  const shifted=keep(shape.offset(delta,'Round',2,16));
+  if(shifted.isEmpty())return null;
+  const rounded=keep(shifted.offset(-delta,'Round',2,16));
+  const partition=new Map(face);
+  if(close){
+   const joined=keep(shape.add(rounded));
+   const added=keep(keep(joined.intersect(baseShape)).subtract(shape));
+   partition.set(target,keep(shape.add(added)));
+   for(const [fill,section] of face){
+    if(fill!==target)partition.set(fill,keep(section.subtract(added)));
+   }
+  }else{
+   const trimmed=keep(shape.intersect(rounded));
+   let scrap=keep(shape.subtract(trimmed));
+   for(const [fill,section] of face){
+    if(fill===target)continue;
+    const nearby=keep(section.offset(radius*3,'Round',2,16));
+    const patch=keep(scrap.intersect(nearby));
+    if(patch.isEmpty())continue;
+    partition.set(fill,keep(section.add(patch)));
+    scrap=keep(scrap.subtract(patch));
+    if(scrap.isEmpty())break;
+   }
+   partition.set(target,keep(trimmed.add(scrap)));
+  }
+  return partition;
+ }
+ let partition=face,result=buildFace(face);
+ if(result.error&&/non-manifold edge|zero area|triangle collapsed at export precision/i.test(result.error.message)){
+  const original=result;
+  repair:for(const radius of [.005,.02,.05]){
+   for(const close of [true,false]){
+    const candidate=repairFace(original.fill,radius,close);
+    if(!candidate)continue;
+    const attempt=buildFace(candidate);
+    if(attempt.error)continue;
+    partition=candidate;
+    result=attempt;
+    warnings.push('Repaired a tiny face-color contact. Inspect the artwork preview before printing.');
+    break repair;
+   }
+  }
+ }
+ if(result.error)throw result.error;
+ const preview=makePreview(partition),layers=result.parts;
  // Since the artwork face fills the entire footprint, the uncolored STL is one extrusion.
  const combined=includeSTL?exportLayer(baseShape,0,baseMM+topMM,'Coaster'):null;
  const b=baseShape.bounds();
