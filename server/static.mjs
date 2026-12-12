@@ -1,7 +1,7 @@
 import {readFileSync} from 'node:fs';
 import {readFile,realpath,stat} from 'node:fs/promises';
 import {resolve,extname,sep,normalize} from 'node:path';
-const types={'.txt':'text/plain; charset=utf-8','.xml':'application/xml; charset=utf-8','.ico':'image/vnd.microsoft.icon','.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.wasm':'application/wasm','.woff2':'font/woff2','.png':'image/png','.jpg':'image/jpeg','.svg':'image/svg+xml','.zip':'application/zip'};
+const types={'.txt':'text/plain; charset=utf-8','.xml':'application/xml; charset=utf-8','.ico':'image/vnd.microsoft.icon','.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.wasm':'application/wasm','.woff2':'font/woff2','.png':'image/png','.jpg':'image/jpeg','.svg':'image/svg+xml','.zip':'application/zip','.mp4':'video/mp4'};
 export function withStatic(api, root, {indexable = true} = {}) {
   root=resolve(root);
   const current=new Set(Object.values(JSON.parse(readFileSync(resolve(root,'asset-manifest.json'),'utf8')).scripts));
@@ -28,6 +28,22 @@ export function withStatic(api, root, {indexable = true} = {}) {
       if(!path.startsWith(root+sep))throw Error();
       const data=await readFile(path);
       const extension=extname(path);
+      if(extension==='.mp4'){
+        const headers={'Content-Type':types[extension],'X-Content-Type-Options':'nosniff','Cache-Control':'no-cache','Accept-Ranges':'bytes'};
+        const range=/^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+        if(range && (range[1] || range[2])){
+          const start=range[1]?Number(range[1]):Math.max(0,data.length-Number(range[2]));
+          const end=range[1]&&range[2]?Math.min(data.length-1,Number(range[2])):data.length-1;
+          if(start>end){
+            res.writeHead(416,{...headers,'Content-Range':`bytes */${data.length}`});
+            return res.end();
+          }
+          res.writeHead(206,{...headers,'Content-Range':`bytes ${start}-${end}/${data.length}`,'Content-Length':end-start+1});
+          return res.end(req.method==='HEAD'?undefined:data.subarray(start,end+1));
+        }
+        res.writeHead(200,{...headers,'Content-Length':data.length});
+        return res.end(req.method==='HEAD'?undefined:data);
+      }
       res.writeHead(200,{'Content-Type':types[extension] || 'application/octet-stream','X-Content-Type-Options':'nosniff','Cache-Control':'no-cache',
         ...(!indexable && extension==='.html' && {'X-Robots-Tag':'noindex'})});
       res.end(req.method==='HEAD'?undefined:data);
