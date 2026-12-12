@@ -1,5 +1,5 @@
 const $=id=>document.getElementById(id);const MAX_BATCH_IMAGES=6;const COASTERPRINT_BUILD='coasterprint-r27';let items=[],mode='color',busy=false,nextId=0;const sizes=n=>n>1048576?(n/1048576).toFixed(1)+' MB':Math.round(n/1024)+' KB';
-function render(){ $('queue').replaceChildren();for(const item of items){const card=document.createElement('div');card.className='card';const thumb=document.createElement('div');thumb.className='thumb';const img=document.createElement('img');img.src=item.svgUrl||item.url;img.alt=item.svg?'Traced '+item.file.name:item.file.name;thumb.append(img);const info=document.createElement('div');info.className='info';const name=document.createElement('div');name.className='name';name.textContent=item.file.name;name.title=item.file.name;const status=document.createElement('div');status.className='status'+(item.error?' error':'');status.textContent=item.error||item.status;if(item.traceStale&&item.svg)status.textContent='Settings changed — retrace artwork to update this preview.';if(item.traceAdvice&&!item.traceStale)status.textContent+='\n'+item.traceAdvice;if(item.stl){const box=item.stl.dimensions;status.textContent+='\n3D: '+(box.max[0]-box.min[0]).toFixed(1)+' × '+(box.max[1]-box.min[1]).toFixed(1)+' × '+(box.max[2]-box.min[2]).toFixed(1)+' mm';}if(item.stl?.warnings?.length)status.textContent+='\n'+item.stl.warnings.join(' ');if(item.stlError)status.textContent+='\nSTL: '+item.stlError;const actions=document.createElement('div');actions.className='actions';if(item.svg){const dl=document.createElement('button');dl.textContent='↓ Download SVG';dl.disabled=busy||!!item.traceStale;dl.onclick=()=>download(item.svgUrl,item.outname);actions.append(dl);const compare=document.createElement('button');compare.textContent='View original';compare.onclick=()=>{const original=img.src===item.url;img.src=original?item.svgUrl:item.url;compare.textContent=original?'View original':'View SVG';};actions.append(compare);if(item.stl){const project=document.createElement('button');project.textContent='Download 3MF';project.disabled=busy||!!item.traceStale;project.onclick=()=>void downloadProject([item]);actions.append(project);const free=document.createElement('button');free.textContent='Free STL parts ZIP';free.disabled=busy;free.onclick=()=>void window.freeSTLDownload([item]);actions.append(free);for(const [label,url,name]of [['↓ STL parts ZIP',item.partsUrl,item.outname.replace(/\.svg$/,'-color-parts.zip')]]){if(!url)continue;const btn=document.createElement('button');btn.textContent=label;btn.onclick=()=>download(url,name);actions.append(btn);}}}else{const remove=document.createElement('button');remove.textContent='Remove';remove.disabled=busy;remove.onclick=()=>removeItem(item);actions.append(remove);}const diagnostics=status.textContent;status.textContent=item.error||item.stlError||(item.traceStale?'Settings changed. Rebuild your coaster.':item.threeMF?'Your coaster is ready.':item.svg?'Artwork traced. Ready to build.':item.status);if(item.stl)status.textContent+='\n'+(item.stl.dimensions.max[0]-item.stl.dimensions.min[0]).toFixed(1)+' × '+(item.stl.dimensions.max[1]-item.stl.dimensions.min[1]).toFixed(1)+' mm';info.append(name,status);if(item.svg){const remove=document.createElement('button');remove.textContent='Remove image';remove.className='quiet';remove.disabled=busy;remove.onclick=()=>removeItem(item);info.append(remove);const compare=[...actions.children].find(button=>button.textContent==='View original');if(compare)info.append(compare);const files=document.createElement('details');files.className='image-files';const heading=document.createElement('summary');heading.textContent='Individual downloads';files.append(heading,actions);info.append(files);const details=document.createElement('details');details.className='image-diagnostics';const summary=document.createElement('summary');summary.textContent='Build details';const text=document.createElement('p');text.textContent=diagnostics;details.append(summary,text);info.append(details);}else info.append(actions);card.append(thumb,info);$('queue').append(card);}const ready=items.filter(x=>x.svg&&!x.traceStale).length;$('empty').hidden=items.length>0;$('trace').disabled=!items.length||busy;$('clear').disabled=!items.length||busy;$('download').disabled=!ready||busy;$('buildSTL').disabled=!ready||busy;const models=items.filter(i=>i.stl).length;$('downloadSTL').disabled=!items.some(i=>i.stl&&!i.traceStale)||busy;$('download3MF').disabled=!items.some(i=>i.threeMF)||busy;$('download3MF').textContent=models>1?'Download batch 3MF':'Download 3MF';$('downloadSTL').textContent=models>1?'Download free STL parts ZIP · batch':'Download free STL parts ZIP';$('total').textContent=items.length?items.length+' image'+(items.length===1?'':'s')+' added':'';$('summary').textContent=models?models+' of '+items.length+' coaster'+(items.length===1?'':'s')+' ready to download.':items.length?'Build your coaster to unlock the download.':'Your download will be ready after you build a coaster.';$('download').textContent=ready===1?'↓ Download SVG':'↓ Download ZIP';$('trace').textContent=busy?'Building your coaster…':items.some(i=>i.svg)?'Rebuild coaster →':'Build coaster →';for(const id of ['bw','color','colors','threshold','detail','files','removeBackground','smoothOuter','cleanEdgeSpecks','sealOuterRim','edgeStrength','pinholeArea','autoSTL','modelWidth','baseHeight','topHeight'])$(id).disabled=busy;$('edgeStrength').disabled=busy||!$('smoothOuter').checked;if(typeof updateBatchControls==='function')updateBatchControls();const stage=busy?3:items.some(i=>i.threeMF)?4:items.length?2:1;$('trace').classList.toggle('ready-to-rebuild',stage===4);if($('go-download'))$('go-download').hidden=stage!==4;for(const link of document.querySelectorAll('[data-maker-step]')){if(Number(link.dataset.makerStep)===stage)link.setAttribute('aria-current','step');else link.removeAttribute('aria-current');}if($('maker-next'))$('maker-next').textContent=busy?'Keep this tab open while we build your coaster.':stage===4?'Your coaster is ready. Continue to step 4 to download.':items.length?'Choose your colors and size, then build your coaster.':'Start by adding an image below.';}
+function render(){ $('queue').replaceChildren();for(const item of items){const card=document.createElement('div');card.className='card';const thumb=document.createElement('div');thumb.className='thumb';const img=document.createElement('img');img.src=(!item.traceStale&&item.layoutUrl)||item.svgUrl||item.url;img.alt=item.svg?'Coaster preview for '+item.file.name:item.file.name;thumb.append(img);const info=document.createElement('div');info.className='info';const name=document.createElement('div');name.className='name';name.textContent=item.file.name;name.title=item.file.name;const status=document.createElement('div');status.className='status'+(item.error?' error':'');status.textContent=item.error||item.status;if(item.traceStale&&item.svg)status.textContent='Settings changed — retrace artwork to update this preview.';if(item.traceAdvice&&!item.traceStale)status.textContent+='\n'+item.traceAdvice;if(item.stl){const box=item.stl.dimensions;status.textContent+='\n3D: '+(box.max[0]-box.min[0]).toFixed(1)+' × '+(box.max[1]-box.min[1]).toFixed(1)+' × '+(box.max[2]-box.min[2]).toFixed(1)+' mm';}if(item.stl?.warnings?.length)status.textContent+='\n'+item.stl.warnings.join(' ');if(item.stlError)status.textContent+='\nSTL: '+item.stlError;const actions=document.createElement('div');actions.className='actions';if(item.svg){const dl=document.createElement('button');dl.textContent='↓ Download SVG';dl.disabled=busy||!!item.traceStale;dl.onclick=()=>download(item.svgUrl,item.outname);actions.append(dl);const compare=document.createElement('button');compare.textContent='View original';compare.onclick=()=>{const original=img.src===item.url;img.src=original?((!item.traceStale&&item.layoutUrl)||item.svgUrl):item.url;compare.textContent=original?'View original':'View coaster';};actions.append(compare);if(item.stl){const project=document.createElement('button');project.textContent='Download 3MF';project.disabled=busy||!!item.traceStale;project.onclick=()=>void downloadProject([item]);actions.append(project);const free=document.createElement('button');free.textContent='Free STL parts ZIP';free.disabled=busy;free.onclick=()=>void window.freeSTLDownload([item]);actions.append(free);for(const [label,url,name]of [['↓ STL parts ZIP',item.partsUrl,item.outname.replace(/\.svg$/,'-color-parts.zip')]]){if(!url)continue;const btn=document.createElement('button');btn.textContent=label;btn.onclick=()=>download(url,name);actions.append(btn);}}}else{const remove=document.createElement('button');remove.textContent='Remove';remove.disabled=busy;remove.onclick=()=>removeItem(item);actions.append(remove);}const diagnostics=status.textContent;status.textContent=item.error||item.stlError||item.layoutError||(item.traceStale?'Settings changed. Rebuild your coaster.':item.threeMF?'Your coaster is ready.':item.svg?'Artwork traced. Ready to build.':item.status);if(item.stl)status.textContent+='\n'+(item.stl.dimensions.max[0]-item.stl.dimensions.min[0]).toFixed(1)+' × '+(item.stl.dimensions.max[1]-item.stl.dimensions.min[1]).toFixed(1)+' mm';info.append(name,status);if(item.svg){const remove=document.createElement('button');remove.textContent='Remove image';remove.className='quiet';remove.disabled=busy;remove.onclick=()=>removeItem(item);info.append(remove);const compare=[...actions.children].find(button=>button.textContent==='View original');if(compare)info.append(compare);const files=document.createElement('details');files.className='image-files';const heading=document.createElement('summary');heading.textContent='Individual downloads';files.append(heading,actions);info.append(files);const details=document.createElement('details');details.className='image-diagnostics';const summary=document.createElement('summary');summary.textContent='Build details';const text=document.createElement('p');text.textContent=diagnostics;details.append(summary,text);info.append(details);}else info.append(actions);card.append(thumb,info);$('queue').append(card);}const ready=items.filter(x=>x.svg&&!x.traceStale).length;$('empty').hidden=items.length>0;$('trace').disabled=!items.length||busy;$('clear').disabled=!items.length||busy;$('download').disabled=!ready||busy;$('buildSTL').disabled=!ready||busy;const models=items.filter(i=>i.stl).length;$('downloadSTL').disabled=!items.some(i=>i.stl&&!i.traceStale)||busy;$('download3MF').disabled=!items.some(i=>i.threeMF)||busy;$('download3MF').textContent=models>1?'Download batch 3MF':'Download 3MF';$('downloadSTL').textContent=models>1?'Download free STL parts ZIP · batch':'Download free STL parts ZIP';$('total').textContent=items.length?items.length+' image'+(items.length===1?'':'s')+' added':'';$('summary').textContent=models?models+' of '+items.length+' coaster'+(items.length===1?'':'s')+' ready to download.':items.length?'Build your coaster to unlock the download.':'Your download will be ready after you build a coaster.';$('download').textContent=ready===1?'↓ Download SVG':'↓ Download ZIP';$('trace').textContent=busy?'Building your coaster…':items.some(i=>i.svg)?'Rebuild coaster →':'Build coaster →';for(const id of ['bw','color','colors','threshold','detail','files','removeBackground','smoothOuter','cleanEdgeSpecks','sealOuterRim','edgeStrength','pinholeArea','autoSTL','modelWidth','baseHeight','topHeight'])$(id).disabled=busy;$('edgeStrength').disabled=busy||!$('smoothOuter').checked;if(typeof updateBatchControls==='function')updateBatchControls();updateLayoutControls();const stage=busy?3:items.some(i=>i.threeMF)?4:items.length?2:1;$('trace').classList.toggle('ready-to-rebuild',stage===4);if($('go-download'))$('go-download').hidden=stage!==4;for(const link of document.querySelectorAll('[data-maker-step]')){if(Number(link.dataset.makerStep)===stage)link.setAttribute('aria-current','step');else link.removeAttribute('aria-current');}if($('maker-next'))$('maker-next').textContent=busy?'Keep this tab open while we build your coaster.':stage===4?'Your coaster is ready. Continue to step 4 to download.':items.length?'Choose your colors and size, then build your coaster.':'Start by adding an image below.';}
 let currentMakerAccess={registered:false,credits:0,maxImages:1},addingFiles=false;
 async function refreshMakerAccess(signal){
  const timeout=AbortSignal.timeout(10000);
@@ -79,7 +79,8 @@ async function traceWorker(data,signal){
  if(result.build!==COASTERPRINT_BUILD||result.runId!==runId)throw Error('A stale tracing script was loaded. Open coasterprint-r27.html and retrace.');
  return result;
 }
-$('trace').onclick=async()=>{
+async function traceCoasters(previewOnly){
+ previewController?.abort();
  if(busy||!items.length)return;
  busy=true;
  const build=window.startMakerBuild('Checking upload access…',$('notice'));
@@ -87,7 +88,7 @@ $('trace').onclick=async()=>{
  try{
   if(!await checkProcessingAccess(items.length,build.signal))return;
   build.signal.throwIfAborted();
-  const printSettings=$('autoSTL').checked?stlSettings():null;
+  const autoBuild=!previewOnly&&$('autoSTL').checked;
   let failures=0;
   const settings={
    mode, colors:+$('colors').value, threshold:+$('threshold').value, detail:$('detail').value,
@@ -103,6 +104,8 @@ $('trace').onclick=async()=>{
    item.traceStale=true;
    clearSTL(item);
    item.svg=null;
+   delete item.layoutUrl;
+   delete item.layoutError;
    const traceStarted=performance.now();
    if(item.svgUrl){URL.revokeObjectURL(item.svgUrl);item.svgUrl=null;}
    item.status='Tracing artwork…';
@@ -113,6 +116,8 @@ $('trace').onclick=async()=>{
     const {pixels,width,height,scale}=await decodeTraceImage(item.file);
     const info=await traceWorker({id:item.id,pixels,width,height,sharedPalette,...settings},build.signal);
     item.svg=info.svg;
+    item.tracePalette=[...new Set([...new DOMParser().parseFromString(info.svg,'image/svg+xml').querySelectorAll('path[fill]')]
+     .map(path=>path.getAttribute('fill')).filter(fill=>/^rgb\(\d+,\d+,\d+\)$/.test(fill)))];
     item.traceInfo=info;
     item.traceStale=false;
     item.svgUrl=URL.createObjectURL(new Blob([item.svg],{type:'image/svg+xml'}));
@@ -126,11 +131,6 @@ $('trace').onclick=async()=>{
      ' · geometry '+info.geometryHash+(scale<1?'\nTraced at '+width+' × '+height:'');
     if(sm.enabled&&!sm.exteriorTransparentPixels)item.traceAdvice='Tip: no transparent outside background was found. If your coaster has a curved outline inside a solid background, enable Remove edge background and retrace to expose it.';
     else if(sm.enabled&&!sm.movedPoints)item.traceAdvice='This setting adjusted 0 perimeter points. Try Strong if the edge still looks rough.';
-    if(printSettings){
-     build.update('Building 3D model '+(index+1)+' of '+items.length+'…');
-     render();
-     await generateItemSTL(item,printSettings,build);
-    }
    }catch(error){
     if(build.signal.aborted){
      item.status=item.svg?'Artwork traced · 3D build cancelled.':'Trace cancelled.';
@@ -141,19 +141,31 @@ $('trace').onclick=async()=>{
    }
    render();
   }
+  if(autoBuild){
+   const printSettings=stlSettings();
+   const ready=items.filter(item=>item.svg&&!item.traceStale);
+   for(const [index,item] of ready.entries()){
+    build.update('Building 3D model '+(index+1)+' of '+ready.length+'…');
+    await generateItemSTL(item,printSettings,build);
+    render();
+   }
+  }
   const buildFailures=items.filter(item=>item.stlError);
   if(failures)$('notice').textContent=failures+' image(s) failed. Successful SVGs are available to download.';
   else if(buildFailures.length)$('notice').textContent=buildFailures.map(item=>item.file.name+': '+item.stlError).join(' | ');
-  else $('notice').textContent=printSettings?'All done. SVGs and Bambu 3MFs are ready.':'All done. Your SVGs are ready to download.';
+  else $('notice').textContent=autoBuild?'Your coaster is ready to download.':'Review the coaster preview and adjust its shape, scale or colors before building.';
  }catch(error){
   $('notice').textContent=error.message;
  }finally{
   const restoreFocus=build.finish();
   busy=false;
   render();
-  if(restoreFocus)$('trace').focus({preventScroll:true});
+  updateLayouts(previewOnly&&!build.signal.aborted);
+  if(restoreFocus)$(previewOnly?'previewCoaster':'trace').focus({preventScroll:true});
  }
-};
+}
+$('trace').onclick=()=>items.every(item=>item.svg&&!item.traceStale)&&$('autoSTL').checked?generateAllSTLs():traceCoasters(false);
+$('previewCoaster').onclick=()=>items.every(item=>item.svg&&!item.traceStale)?updateLayouts(true):traceCoasters(true);
 function download(url,name,count=1,contains3MF=false){if(/\.3mf$/i.test(name)||contains3MF){$('notice').textContent='Use the secure 3MF download button.';return;}const a=document.createElement('a');a.href=url;a.download=name;a.click();}$('download').onclick=()=>{const ready=items.filter(x=>x.svg&&!x.traceStale);if(ready.length===1){download(ready[0].svgUrl,ready[0].outname);return;}const files={};for(const item of ready)files[item.outname]=fflate.strToU8(item.svg);const url=URL.createObjectURL(new Blob([fflate.zipSync(files,{level:6})],{type:'application/zip'}));download(url,'coasterprint-svgs.zip');setTimeout(()=>URL.revokeObjectURL(url),30000);};
 
 $('smoothOuter').addEventListener('change',()=>{$('edgeStrength').disabled=busy||!$('smoothOuter').checked;});
@@ -163,11 +175,11 @@ for(const id of ['colors','threshold'])$(id).addEventListener('input',invalidate
 for(const id of ['detail','removeBackground','smoothOuter','cleanEdgeSpecks','sealOuterRim','edgeStrength','pinholeArea'])$(id).addEventListener('change',invalidateTraceOutputs);
 for(const id of ['bw','color'])$(id).addEventListener('click',invalidateTraceOutputs);
 
-const proCoasterControls=['colors','threshold','detail','removeBackground','smoothOuter','cleanEdgeSpecks','sealOuterRim','edgeStrength','pinholeArea','modelWidth','baseHeight','topHeight','autoSTL'];
+const proCoasterControls=['colors','threshold','detail','removeBackground','smoothOuter','cleanEdgeSpecks','sealOuterRim','edgeStrength','pinholeArea','modelWidth','baseHeight','topHeight','autoSTL','baseStyle','artScale','borderEnabled','borderWidth'];
 window.addEventListener('DOMContentLoaded',()=>{
  void window.mountProLibrary({
   maker:'coaster',anchor:$('customize-coaster'),
-  settings:()=>({mode,controls:window.proControlValues(proCoasterControls)}),
+  settings:()=>({mode,colors:colorChoices,controls:window.proControlValues(proCoasterControls)}),
   files:()=>items.map(item=>item.file),
   async apply(saved,files){
    if(busy||addingFiles)throw Error('Wait until the maker is ready.');
@@ -175,6 +187,7 @@ window.addEventListener('DOMContentLoaded',()=>{
    $(saved.mode==='bw'?'bw':'color').click();
    window.proControlValues(proCoasterControls,saved.controls);
    for(const id of proCoasterControls)$(id).dispatchEvent(new Event('input'));
+   colorChoices=Object.fromEntries(paletteControls.map(id=>[id,saved.colors?.[id]||'']));
    invalidateTraceOutputs();
    render();
   }
