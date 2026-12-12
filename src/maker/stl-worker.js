@@ -1,12 +1,11 @@
-import {makeImprint} from './shared/imprint.js';
 import Module from './vendor/manifold.js';
 import {pathContours,signedArea,binarySTL} from './stl-geometry.js';
-onmessage=async({data:{paths,rimSealPx,edgeRemovedD,perimeterD,perimeterMaskD,perimeterFill,perimeterRimPx,viewWidth,widthMM,baseMM,topMM,includeSTL=true,omitImprint=false}})=>{
+onmessage=async({data:{paths,rimSealPx,edgeRemovedD,perimeterD,perimeterMaskD,perimeterFill,perimeterRimPx,viewWidth,widthMM,baseMM,topMM,includeSTL=true,previewOnly=false,baseStyle,artScale,baseColor,backgroundColor,borderColor,borderWidth,palette}})=>{
  const owned=[];const keep=x=>{owned.push(x);return x;};const warnings=[];
  try{
  for(const n of [widthMM,baseMM,topMM])if(!Number.isFinite(n)||n<=0)throw Error('Width and layer thicknesses must be greater than zero.');
  if(!(viewWidth>0))throw Error('The SVG has no usable dimensions.');
- const module=await Module({locateFile:name=>new URL('vendor/'+name,import.meta.url).href});module.setup();const {CrossSection,Manifold}=module;
+ const module=await Module({locateFile:name=>new URL('vendor/'+name,import.meta.url).href});module.setup();const {CrossSection}=module;
  // The JS wrapper dereferences contours[0] even for an empty array.
  const cross=(contours,rule='NonZero')=>keep(contours.length?new CrossSection(contours,rule):CrossSection.union([]));
  const sharedPerimeter=perimeterD?cross(pathContours(perimeterD,widthMM/viewWidth)):null;
@@ -19,30 +18,93 @@ onmessage=async({data:{paths,rimSealPx,edgeRemovedD,perimeterD,perimeterMaskD,pe
  if(sharedPerimeter&&rimSealPx>0&&perimeterFill){const inner=keep(sharedPerimeter.offset(-rimSealPx*widthMM/viewWidth,'Round',2,24));let seal=keep(sharedPerimeter.subtract(inner));if(perimeterMaskD)seal=keep(seal.intersect(cross(pathContours(perimeterMaskD,widthMM/viewWidth))));for(const [fill,shape]of byColor)if(fill!==perimeterFill)byColor.set(fill,keep(shape.subtract(seal)));byColor.set(perimeterFill,byColor.has(perimeterFill)?keep(byColor.get(perimeterFill).add(seal)):seal);}
  const sections=[...byColor].filter(([,shape])=>!shape.isEmpty()).map(([fill,shape])=>({fill,shape}));
  if(!sections.length)throw Error('No filled paths to convert.');
- const footprint=keep(CrossSection.union(sections.map(p=>p.shape))),bounds=footprint.bounds();const factor=widthMM/(bounds.max[0]-bounds.min[0]);if(!Number.isFinite(factor))throw Error('The image outline is empty.');
- const normalise=shape=>keep(keep(shape.translate([-bounds.min[0],-bounds.min[1]])).scale(factor));
- const prepare=(shape,tolerance)=>{if(!tolerance)return shape;const inset=keep(shape.offset(-tolerance,'Round',2,12));if(inset.isEmpty())return shape;const opened=keep(inset.offset(tolerance,'Round',2,12));return opened.isEmpty()?shape:opened;};
- const clean=(solid,tolerance)=>keep(keep(solid.asOriginal()).setTolerance(tolerance?Math.max(.002,tolerance*2):1e-6));
- function exportLayer(shape,z,height,label,imprint){let lastError;for(const tolerance of [.005,0,.01,.02]){try{const prepared=prepare(shape,tolerance);let solid=keep(keep(prepared.extrude(height)).translate([0,0,z]));if(imprint)solid=keep(solid.subtract(imprint));const output=binarySTL(clean(solid,tolerance),label+'; units mm');if(output.precisionCleanup)warnings.push(label+' removed '+output.precisionCleanup+' collapsed export faces; the repaired mesh passed watertight validation.');if(tolerance>.005)warnings.push(label+' required '+tolerance+' mm cleanup; microscopic features may change.');return {...output,solid};}catch(e){lastError=e;}}
- // A spatially coincident contact can be topologically valid in WASM yet
- // non-manifold after float32 welding. Separate only the failed color's
- // boundary by a micron-scale inset; keep validation fully enabled.
- if(z>0){for(const separation of [.001,.002,.005]){try{const separated=keep(shape.offset(-separation,'Round',2,12));if(separated.isEmpty())continue;const solid=keep(keep(separated.extrude(height)).translate([0,0,z]));const output=binarySTL(clean(solid,0),label+'; units mm');if(output.precisionCleanup)warnings.push(label+' removed '+output.precisionCleanup+' collapsed export faces; the repaired mesh passed watertight validation.');warnings.push(label+' needed '+separation+' mm boundary separation; microscopic regions may shrink or disappear.');return {...output,solid};}catch(e){lastError=e;}}}
- throw Error(label+': '+(lastError.message||String(lastError)));}
- const outerLoops=footprint.toPolygons().filter(p=>signedArea(p)>0);
- const baseShape=normalise(cross(outerLoops,'Positive'));
+ const footprint=keep(CrossSection.union(sections.map(p=>p.shape)));
+ const bounds=footprint.bounds();
+ const artWidth=bounds.max[0]-bounds.min[0],artHeight=bounds.max[1]-bounds.min[1];
+ if(!(artWidth>0&&artHeight>0))throw Error('The image outline is empty.');
+ const follow=baseStyle==='follow', height=follow?widthMM*artHeight/artWidth:widthMM;
+ if(height>500)throw Error('Coaster height exceeds 500 mm. Reduce the width.');
+ palette=palette?.length?palette:[...byColor.keys()];
+ const baseFill=palette.includes(baseColor)?baseColor:palette.includes(perimeterFill)?perimeterFill:sections[0].fill;
+ const backgroundFill=palette.includes(backgroundColor)?backgroundColor:baseFill;
+ const borderFill=palette.includes(borderColor)?borderColor:palette.find(fill=>fill!==backgroundFill)||backgroundFill;
+ const factor=widthMM/(follow?artWidth:Math.max(artWidth,artHeight));
+ const center=[widthMM/2,height/2];
+ const translate=(shape,scale)=>keep(keep(keep(shape.translate(
+  [-(bounds.min[0]+artWidth/2),-(bounds.min[1]+artHeight/2)])).scale(scale)).translate(center));
+ const square=()=>cross([[[0,0],[widthMM,0],[widthMM,height],[0,height]]]);
+ let baseShape;
+ if(follow)baseShape=translate(cross(footprint.toPolygons().filter(p=>signedArea(p)>0),'Positive'),factor);
+ else if(baseStyle==='circle'){
+  const circle=Array.from({length:128},(_,i)=>{
+   const angle=i*Math.PI/64;
+   return [center[0]*(1+Math.cos(angle)),center[1]*(1+Math.sin(angle))];
+  });
+  baseShape=cross([circle]);
+ }else if(baseStyle==='rounded'){
+  const radius=widthMM*.12;
+  baseShape=keep(keep(square().offset(-radius,'Miter')).offset(radius,'Round',2,96));
+ }else baseShape=square();
+
+ const inner=borderWidth>0?keep(baseShape.offset(-borderWidth,'Round',2,96)):baseShape;
+ if(inner.isEmpty())throw Error('Border is too wide for this shape. Reduce its width in millimeters.');
+ // Use the largest centered fit up to the standard base size. The slider scales
+ // that fit without changing the footprint or the physical border width.
+ let fit=factor;
+ if(!follow&&!keep(translate(footprint,fit).subtract(inner)).isEmpty()){
+  let low=0,high=fit;
+  for(let i=0;i<12;i++){
+   const mid=(low+high)/2;
+   if(keep(translate(footprint,mid).subtract(inner)).isEmpty())low=mid;
+   else high=mid;
+  }
+  fit=low;
+  if(!fit)throw Error('The border leaves too little space for artwork. Reduce its width.');
+ }
+ const face=new Map();
+ function addFace(fill,shape){
+  if(shape.isEmpty())return;
+  face.set(fill,face.has(fill)?keep(face.get(fill).add(shape)):shape);
+ }
+ let remaining=inner;
+ for(const section of sections.toReversed()){
+  const artwork=translate(section.shape,fit*artScale);
+  const region=keep(artwork.intersect(remaining));
+  addFace(section.fill,region);
+  remaining=keep(remaining.subtract(region));
+ }
+ addFace(backgroundFill,remaining);
+ if(borderWidth>0)addFace(borderFill,keep(baseShape.subtract(inner)));
+
+ const preview={width:widthMM,height,parts:[...face].map(([fill,shape])=>({fill,d:shape.toPolygons().map(poly=>
+  'M'+poly.map(([x,y])=>x.toFixed(4)+','+(height-y).toFixed(4)).join('L')+'Z').join('')}))};
+ if(previewOnly){postMessage({preview});return;}
+ function solidAt(shape,z,thickness){
+  return keep(keep(shape.extrude(thickness)).translate([0,0,z]));
+ }
+ function exportLayer(shape,z,thickness,label){
+  const solid=solidAt(shape,z,thickness);
+  let error;
+  for(const tolerance of [0,1e-6,1e-5,.0001,.001]){
+   try{
+    const meshSolid=tolerance?keep(keep(solid.asOriginal()).setTolerance(tolerance)):solid;
+    return binarySTL(meshSolid,label+'; units mm');
+   }catch(failure){error=failure;}
+  }
+  throw Error(label+': '+error.message);
+ }
  postMessage({progress:'Building solid base…'});
- const imprint=!omitImprint&&makeImprint(CrossSection,keep,baseShape,baseMM);
- if(!omitImprint&&!imprint)warnings.push('The underside is too narrow for the CoasterPrint.Com imprint.');
- const base=exportLayer(baseShape,0,baseMM,'Solid base',imprint);let occupied=null;const layers=[];
- for(let i=sections.length-1;i>=0;i--){postMessage({progress:'Building color layer '+(sections.length-i)+' of '+sections.length+'…'});const section=sections[i],shape=occupied?keep(section.shape.subtract(occupied)):section.shape;occupied=occupied?keep(occupied.add(section.shape)):section.shape;if(shape.isEmpty())continue;const part=exportLayer(normalise(shape),baseMM,topMM,'Color '+(i+1)+' '+section.fill);layers.unshift({fill:section.fill,index:i+1,...part});}
- // The merged STL is optional. A failure here must not suppress validated 3MF parts.
- let combined=null,combinedSolid=null,combinedError='';
- if(includeSTL)postMessage({progress:'Building optional merged STL…'});
- if(includeSTL)for(const tolerance of [.005,0,.01,.02]){try{const topShape=prepare(normalise(footprint),tolerance);const top=keep(keep(topShape.extrude(topMM)).translate([0,0,baseMM]));const solid=keep(Manifold.union([base.solid,top]));combined=binarySTL(clean(solid,tolerance));combinedSolid=solid;if(tolerance>.005)warnings.push('Merged STL required '+tolerance+' mm cleanup.');break;}catch(e){combinedError=e.message||String(e);}}
- if(includeSTL&&!combined)warnings.push('Merged STL unavailable: '+combinedError+'. Validated multipart 3MF and STL parts remain available.');
- const b=base.solid.boundingBox();const dimensions={min:[...b.min],max:[b.max[0],b.max[1],baseMM+topMM]};
- const output={imprinted:Boolean(imprint),baseFill:perimeterFill||layers[0]?.fill,combined,base:{buffer:base.buffer,triangles:base.triangles},parts:layers.map(({fill,index,buffer,triangles})=>({fill,index,buffer,triangles})),dimensions,baseMM,topMM,widthMM,volume:combinedSolid?combinedSolid.volume():null,warnings};
+ const base=exportLayer(baseShape,0,baseMM,'Solid base'),layers=[];
+ for(const [fill,shape] of face){
+  const index=layers.length+1;
+  postMessage({progress:'Building face color '+index+' of '+face.size+'…'});
+  layers.push({fill,index,...exportLayer(shape,baseMM,topMM,'Face color '+index+' '+fill)});
+ }
+ // Since the artwork face fills the entire footprint, the uncolored STL is one extrusion.
+ const combined=includeSTL?exportLayer(baseShape,0,baseMM+topMM,'Coaster'):null;
+ const b=baseShape.bounds();
+ const dimensions={min:[...b.min,0],max:[...b.max,baseMM+topMM]};
+ const output={preview,imprinted:false,baseFill,combined,base,parts:layers,dimensions,baseMM,topMM,widthMM,volume:baseShape.area()*(baseMM+topMM),warnings};
  const transfer=[output.base.buffer,...output.parts.map(p=>p.buffer)];if(combined)transfer.push(combined.buffer);postMessage(output,transfer);
  }catch(e){postMessage({error:e.message||String(e)});}finally{for(const object of owned.reverse())try{object.delete();}catch{}}
 };

@@ -23,7 +23,7 @@ const {unzipSync}=require('../dist/vendor/fflate.js');
   const models=Object.entries(files).filter(([name])=>name.endsWith('.model')).map(([,bytes])=>Buffer.from(bytes).toString('utf8'));
   assert.ok(models.some(xml=>xml.includes('<mesh>') && xml.includes('<vertices>') && xml.includes('<triangles>')),'3MF must contain an actual triangle mesh');
   const z = models.flatMap(xml => [...xml.matchAll(/<vertex [^>]* z="([^"]+)"/g)].map(match => +match[1]));
-  assert.ok(z.some(height => Math.abs(height - 0.28) < 0.00001), '3MF contains the shallow underside engraving');
+  assert.ok(z.every(height => [0, 2, 2.5].some(plane => Math.abs(height - plane) < 0.00001)), 'Coaster faces are flat');
   assert.ok(z.some(height => Math.abs(height - 2.5) < 0.00001), 'the full coaster top height remains');
   assert.ok(z.every(height => Math.abs(height - 2.3) > 0.00001), 'the artwork face is clear of engraving');
   assert.deepEqual(errors,[]);
