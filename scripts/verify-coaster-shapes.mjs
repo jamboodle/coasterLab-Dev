@@ -102,7 +102,7 @@ try{
    const points=[...mesh.matchAll(/<vertex x="([^"]+)" y="([^"]+)" z="([^"]+)"/g)].map(match=>match.slice(1).map(Number));
    const top=base?2:2.5,bottom=base?0:2;
    const color=colors[+material].hex.toUpperCase();
-   if(base)assert.equal(color,hex(palette[0]));
+   if(base&&shape!=='detail')assert.equal(color,hex(palette[0]));
    assert.ok(points.length>0);
    assert.ok(points.every(([, ,z])=>z===bottom||z===top));
    assert.deepEqual([...new Set(points.map(point=>point[2]))].sort(),[bottom,top]);
@@ -147,6 +147,19 @@ try{
  const individual=await buildAndDownload(2,'#downloadIndividualZIP');
  assert.equal(Object.keys(individual).length,2);
  for(const bytes of Object.values(individual))inspect(unzipSync(bytes),'follow',1);
+ if(process.env.COASTER_DETAIL_PNG){
+  await page.locator('#clear').click();
+  await page.locator('#files').setInputFiles(process.env.COASTER_DETAIL_PNG);
+  await page.locator('#baseStyle').selectOption('square');
+  await page.locator('#borderEnabled').uncheck();
+  await page.locator('#artScale').fill('100');
+  await page.locator('#colors').fill('4');
+  const archive=await buildAndDownload(1);
+  const project=JSON.parse(Buffer.from(archive['Metadata/project_settings.config']).toString());
+  assert.equal(project.filament_colour.length,4);
+  inspect(archive,'detail',1);
+  console.log('PASS detailed PNG through real four-color 3MF download');
+ }
  assert.deepEqual(errors,[]);
  console.log('PASS transparent PNG, four footprints, live layout, border, solid underside, eight-filament cap and charged individual and batch 3MF exports');
 }finally{
