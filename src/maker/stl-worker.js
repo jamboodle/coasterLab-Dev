@@ -74,7 +74,8 @@ onmessage=async({data:{paths,rimSealPx,edgeRemovedD,perimeterD,perimeterMaskD,pe
   remaining=keep(remaining.subtract(region));
  }
  addFace(backgroundFill,remaining);
- if(borderWidth>0)addFace(borderFill,keep(baseShape.subtract(inner)));
+ const border=borderWidth>0?keep(baseShape.subtract(inner)):null;
+ if(border)addFace(borderFill,border);
 
  const makePreview=partition=>({width:widthMM,height,parts:[...partition].map(([fill,shape])=>({fill,d:shape.toPolygons().map(poly=>
   'M'+poly.map(([x,y])=>x.toFixed(4)+','+(height-y).toFixed(4)).join('L')+'Z').join('')}))});
@@ -145,12 +146,70 @@ onmessage=async({data:{paths,rimSealPx,edgeRemovedD,perimeterD,perimeterMaskD,pe
   }
   return partition;
  }
+ function gridPartition(){
+  // Rebuild the face on a shared grid when fine traced boundaries cannot
+  // survive STL coordinate welding. Keep the original base outline.
+  const step=Math.max(.1,Math.max(widthMM,height)/1200);
+  const cols=Math.ceil(widthMM/step),rows=Math.ceil(height/step);
+  const canvas=new OffscreenCanvas(cols,rows);
+  const ctx=canvas.getContext('2d',{willReadFrequently:true});
+  ctx.setTransform(1/step,0,0,1/step,0,0);
+  const colors=[...face.keys()];
+  const labels=new Uint8Array(cols*rows).fill(Math.max(0,colors.indexOf(backgroundFill)));
+  for(const [index,fill] of colors.entries()){
+   ctx.clearRect(0,0,cols*step,rows*step);
+   ctx.beginPath();
+   for(const poly of keep(face.get(fill).intersect(inner)).toPolygons()){
+    ctx.moveTo(...poly[0]);
+    for(let i=1;i<poly.length;i++)ctx.lineTo(...poly[i]);
+    ctx.closePath();
+   }
+   ctx.fill('evenodd');
+   const pixels=ctx.getImageData(0,0,cols,rows).data;
+   for(let i=0;i<labels.length;i++)if(pixels[4*i+3]>=128)labels[i]=index;
+  }
+  const runs=colors.map(()=>[]),junctions=colors.map(()=>[]);
+  for(let y=0;y<rows;y++){
+   for(let x=0;x<cols;){
+    const index=labels[y*cols+x],start=x++;
+    while(x<cols&&labels[y*cols+x]===index)x++;
+    runs[index].push([[start,y],[x,y],[x,y+1],[start,y+1]]);
+   }
+  }
+  // Give diagonal contacts a small shared junction, so two same-color
+  // cells never meet only at a point. Other colors stop at its sides.
+  for(let y=1;y<rows;y++)for(let x=1;x<cols;x++){
+   const nw=labels[(y-1)*cols+x-1],ne=labels[(y-1)*cols+x];
+   const sw=labels[y*cols+x-1],se=labels[y*cols+x];
+   const color=nw===se&&nw!==ne&&nw!==sw?nw:ne===sw&&ne!==nw&&ne!==se?ne:-1;
+   if(color>=0)junctions[color].push([[x-.25,y],[x,y-.25],[x+.25,y],[x,y+.25]]);
+  }
+  const allJunctions=cross(junctions.flat());
+  return new Map(colors.map((fill,index)=>{
+   const cells=keep(cross(runs[index]).subtract(allJunctions));
+   const joined=keep(cells.add(cross(junctions[index])));
+   const clipped=keep(keep(joined.scale(step)).intersect(inner));
+   return [fill,border&&fill===borderFill?keep(clipped.add(border)):clipped];
+  }));
+ }
  let partition=face,result=buildFace(face);
  if(result.error&&/non-manifold edge|zero area|triangle collapsed at export precision/i.test(result.error.message)){
-  const original=result;
-  repair:for(const radius of [.005,.02,.05]){
+  // Existing vector repair remains preferable for small models. On dense
+  // traces, use the shared grid first to avoid repeated whole-face offsets.
+  function tryGrid(){
+   if(typeof OffscreenCanvas!=='function')return;
+   const candidate=gridPartition();
+   const attempt=buildFace(candidate);
+   if(attempt.error)return;
+   partition=candidate;
+   result=attempt;
+   warnings.push('Rebuilt fine color boundaries on a shared grid. Inspect small details in the artwork preview.');
+  }
+  const dense=[...face.values()].reduce((total,shape)=>total+shape.numVert(),0)>1000;
+  if(dense)tryGrid();
+  repair:for(const radius of result.error?[.005,.02,.05]:[]){
    for(const close of [true,false]){
-    const candidate=repairFace(original.fill,radius,close);
+    const candidate=repairFace(result.fill,radius,close);
     if(!candidate)continue;
     const attempt=buildFace(candidate);
     if(attempt.error)continue;
@@ -160,6 +219,7 @@ onmessage=async({data:{paths,rimSealPx,edgeRemovedD,perimeterD,perimeterMaskD,pe
     break repair;
    }
   }
+  if(result.error&&!dense)tryGrid();
  }
  if(result.error)throw result.error;
  const preview=makePreview(partition),layers=result.parts;
