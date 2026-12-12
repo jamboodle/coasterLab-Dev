@@ -25,6 +25,16 @@ try{
  const errors=[];
  page.on('pageerror',error=>errors.push(error.message));
  await page.goto(origin);
+ // Two white regions meet only at a corner, creating a vertical edge
+ // shared by four faces when extruded and welded at STL precision.
+ const repaired=await page.evaluate(async()=>{
+  const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'+
+   '<path fill="rgb(0,0,0)" d="M0 0L100 0L100 100L0 100Z"/>'+
+   '<path fill="rgb(255,255,255)" d="M25 25L50 25L50 50L25 50Z M50 50L75 50L75 75L50 75Z"/></svg>';
+  return makeSTL(svg,stlSettings(),{});
+ });
+ assert.equal(repaired.parts.length,2);
+ assert.ok(repaired.warnings.some(warning=>warning.includes('Repaired a tiny face-color contact')));
  const png=await page.evaluate(()=>{
   const canvas=document.createElement('canvas');
   canvas.width=192;
